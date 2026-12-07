@@ -73,8 +73,8 @@ import java.util.concurrent.ConcurrentHashMap
 private const val IMAGE_ROOT = "https://image.tmdb.org/t/p/"
 private const val API_BASE = "https://api.themoviedb.org/3"
 
-/** The card's side margins, shared by the carousel and the line under it. */
-private val HERO_SIDE = 30.dp
+/** The carousel card's side margins: the card is a little narrower than the page. */
+private val HERO_SIDE = 34.dp
 
 /** What the ground falls back to when a poster cannot be read. */
 private val FALLBACK_GROUND = Color(0xFF16242B)
@@ -223,7 +223,7 @@ internal fun CinevoHome() {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(640.dp)
+                .height(620.dp)
                 .background(
                     Brush.verticalGradient(
                         0f to ambient,
@@ -236,7 +236,9 @@ internal fun CinevoHome() {
         )
 
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 108.dp)) {
-            Spacer(Modifier.statusBarsPadding().height(44.dp))
+            // The logo's band, then the air under it, before any art.
+            Spacer(Modifier.statusBarsPadding().height(46.dp))
+            Spacer(Modifier.height(28.dp))
             if (loading) {
                 Box(Modifier.fillMaxWidth().height(360.dp), contentAlignment = Alignment.Center) {
                     Text("Carregando o catálogo…", color = Color(0xFFA9B1B8), fontSize = 13.sp)
@@ -246,33 +248,26 @@ internal fun CinevoHome() {
                     Text("Nada do TMDB ainda. Confira a chave.", color = Color(0xFFA9B1B8), fontSize = 13.sp)
                 }
             } else {
-                // The card is the poster's own shape, so its art, title included, is never cut.
+                // Shorter than the poster's own shape, as the reference's card is: the art keeps its
+                // title band and the line under it sits on the card's own scrim.
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val cardWidth = maxWidth - HERO_SIDE * 2
                     HorizontalPager(
                         state = pager,
                         contentPadding = PaddingValues(horizontal = HERO_SIDE),
-                        pageSpacing = 10.dp,
-                        modifier = Modifier.fillMaxWidth().height(cardWidth * 1.5f),
+                        pageSpacing = 12.dp,
+                        modifier = Modifier.fillMaxWidth().height(cardWidth * 1.33f),
                     ) { page ->
                         val item = hero[page]
-                        PosterImage(
+                        HeroCard(
                             item = item,
                             url = posterUrl(item.path, true),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(18.dp)),
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }
-                Text(
-                    listOfNotNull(current?.kind, current?.year, current?.score?.let { "IMDb $it" }).joinToString(" · "),
-                    color = Color(0xFFA9B1B8),
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(start = HERO_SIDE, end = HERO_SIDE, top = 14.dp),
-                )
                 Row(
-                    Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                    Modifier.fillMaxWidth().padding(top = 14.dp),
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     repeat(hero.size) { dot ->
@@ -280,14 +275,15 @@ internal fun CinevoHome() {
                             Modifier
                                 .padding(horizontal = 3.dp)
                                 .height(5.dp)
-                                .width(if (dot == pager.currentPage) 16.dp else 5.dp)
+                                .width(if (dot == pager.currentPage) 18.dp else 5.dp)
                                 .clip(CircleShape)
-                                .background(if (dot == pager.currentPage) Color(0xFFF2F4F5) else Color(0xFF3A4148)),
+                                .background(if (dot == pager.currentPage) Color(0xFFF2F4F5) else Color(0xFF464D54)),
                         )
                     }
                 }
             }
 
+            Spacer(Modifier.height(18.dp))
             Shelf("Em alta", items.drop(5).take(12))
             Shelf("Adicionados recentemente", items.drop(17).take(12))
             Spacer(Modifier.height(8.dp))
@@ -297,22 +293,62 @@ internal fun CinevoHome() {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(96.dp)
+                .height(130.dp)
                 .background(
-                    Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.9f), 0.55f to Color.Black.copy(alpha = 0.5f), 1f to Color.Transparent),
+                    Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.92f), 0.5f to Color.Black.copy(alpha = 0.55f), 1f to Color.Transparent),
                 ),
         )
         Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(top = 12.dp, start = 20.dp, end = 20.dp),
+            Modifier.fillMaxWidth().statusBarsPadding().padding(top = 18.dp, start = 22.dp, end = 22.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("cinevo", color = Color(0xFFF2F4F5), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp)
-            Text("+", color = Color(0xFF2CA9E1), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+            Text(
+                "cinevo",
+                color = Color(0xFFF7F8F9),
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-1.1).sp,
+            )
+            Text(
+                "+",
+                color = Color(0xFF2CA9E1),
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-1.1).sp,
+            )
             Spacer(Modifier.weight(1f))
             SearchGlyph()
         }
 
         GlassBar(current = tab, onSelect = { tab = it }, modifier = Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+/** The card in the carousel: the poster, its scrim, and the line of type and year on that scrim. */
+@Composable
+private fun HeroCard(item: CinevoItem, url: String, modifier: Modifier) {
+    val image by produceState<ImageBitmap?>(null, url) { value = CinevoPosters.image(url) }
+    Box(modifier.clip(RoundedCornerShape(18.dp)).background(item.color)) {
+        image?.let {
+            Image(it, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.52f to Color.Transparent,
+                        0.8f to Color.Black.copy(alpha = 0.5f),
+                        1f to Color.Black.copy(alpha = 0.82f),
+                    ),
+                ),
+        )
+        Text(
+            listOfNotNull(item.kind, item.year, item.score?.let { "IMDb $it" }).joinToString(" · "),
+            color = Color(0xFFE4E7E9),
+            fontSize = 13.sp,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(start = 14.dp, end = 14.dp, bottom = 15.dp),
+        )
     }
 }
 
@@ -358,7 +394,7 @@ private fun Shelf(title: String, items: List<CinevoItem>) {
     }
 }
 
-/** The poster itself, with the light fall-off at its foot so a title over it stays readable. */
+/** The poster of a shelf card, with the light fall-off at its foot. */
 @Composable
 private fun PosterImage(item: CinevoItem, url: String, modifier: Modifier) {
     val image by produceState<ImageBitmap?>(null, url) { value = CinevoPosters.image(url) }
@@ -378,18 +414,18 @@ private fun PosterImage(item: CinevoItem, url: String, modifier: Modifier) {
 @Composable
 private fun SearchGlyph() {
     Canvas(Modifier.size(22.dp)) {
-        val stroke = 2.dp.toPx()
-        val tint = Color(0xFFF2F4F5)
+        val stroke = 2.2.dp.toPx()
+        val tint = Color(0xFFF7F8F9)
         drawCircle(
             color = tint,
-            radius = size.minDimension * 0.32f,
-            center = Offset(size.width * 0.43f, size.height * 0.43f),
+            radius = size.minDimension * 0.33f,
+            center = Offset(size.width * 0.42f, size.height * 0.42f),
             style = Stroke(width = stroke),
         )
         drawLine(
             color = tint,
             start = Offset(size.width * 0.66f, size.height * 0.66f),
-            end = Offset(size.width * 0.92f, size.height * 0.92f),
+            end = Offset(size.width * 0.93f, size.height * 0.93f),
             strokeWidth = stroke,
             cap = StrokeCap.Round,
         )
@@ -399,18 +435,18 @@ private fun SearchGlyph() {
 /** The bar's four glyphs, by position: house, compass, bookmark, person. */
 @Composable
 private fun BarGlyph(kind: Int, tint: Color, filled: Boolean) {
-    Canvas(Modifier.size(22.dp)) {
+    Canvas(Modifier.size(21.dp)) {
         val w = size.width
         val h = size.height
-        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val stroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         when (kind) {
             0 -> {
                 val house = Path().apply {
-                    moveTo(w * 0.5f, h * 0.12f)
-                    lineTo(w * 0.9f, h * 0.44f)
+                    moveTo(w * 0.5f, h * 0.13f)
+                    lineTo(w * 0.9f, h * 0.45f)
                     lineTo(w * 0.9f, h * 0.88f)
                     lineTo(w * 0.1f, h * 0.88f)
-                    lineTo(w * 0.1f, h * 0.44f)
+                    lineTo(w * 0.1f, h * 0.45f)
                     close()
                 }
                 if (filled) drawPath(house, tint) else drawPath(house, tint, style = stroke)
@@ -418,30 +454,30 @@ private fun BarGlyph(kind: Int, tint: Color, filled: Boolean) {
             1 -> {
                 drawCircle(tint, radius = w * 0.4f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
                 val needle = Path().apply {
-                    moveTo(w * 0.64f, h * 0.36f)
-                    lineTo(w * 0.44f, h * 0.52f)
-                    lineTo(w * 0.36f, h * 0.64f)
-                    lineTo(w * 0.56f, h * 0.48f)
+                    moveTo(w * 0.65f, h * 0.35f)
+                    lineTo(w * 0.43f, h * 0.53f)
+                    lineTo(w * 0.35f, h * 0.65f)
+                    lineTo(w * 0.57f, h * 0.47f)
                     close()
                 }
                 drawPath(needle, tint)
             }
             2 -> {
                 val mark = Path().apply {
-                    moveTo(w * 0.28f, h * 0.14f)
-                    lineTo(w * 0.72f, h * 0.14f)
-                    lineTo(w * 0.72f, h * 0.86f)
-                    lineTo(w * 0.5f, h * 0.66f)
-                    lineTo(w * 0.28f, h * 0.86f)
+                    moveTo(w * 0.27f, h * 0.13f)
+                    lineTo(w * 0.73f, h * 0.13f)
+                    lineTo(w * 0.73f, h * 0.87f)
+                    lineTo(w * 0.5f, h * 0.65f)
+                    lineTo(w * 0.27f, h * 0.87f)
                     close()
                 }
                 if (filled) drawPath(mark, tint) else drawPath(mark, tint, style = stroke)
             }
             else -> {
-                drawCircle(tint, radius = w * 0.17f, center = Offset(w * 0.5f, h * 0.32f), style = stroke)
+                drawCircle(tint, radius = w * 0.19f, center = Offset(w * 0.5f, h * 0.31f), style = stroke)
                 val shoulders = Path().apply {
-                    moveTo(w * 0.16f, h * 0.86f)
-                    cubicTo(w * 0.16f, h * 0.62f, w * 0.84f, h * 0.62f, w * 0.84f, h * 0.86f)
+                    moveTo(w * 0.14f, h * 0.87f)
+                    cubicTo(w * 0.14f, h * 0.6f, w * 0.86f, h * 0.6f, w * 0.86f, h * 0.87f)
                 }
                 drawPath(shoulders, tint, style = stroke)
             }
@@ -449,20 +485,24 @@ private fun BarGlyph(kind: Int, tint: Color, filled: Boolean) {
     }
 }
 
-/** The floating bar: a frosted slab across the foot, the name only on the chosen tab. */
+/** The floating bar: a narrow frosted slab at the foot, the name only on the chosen tab. */
 @Composable
 private fun GlassBar(current: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val labels = listOf("Início", "Explorar", "Minha lista", "Perfil")
-    val shape = RoundedCornerShape(26.dp)
+    val shape = RoundedCornerShape(19.dp)
     Row(
         modifier
             .navigationBarsPadding()
-            .padding(bottom = 14.dp, start = 14.dp, end = 14.dp)
+            .padding(bottom = 16.dp, start = 26.dp, end = 26.dp)
             .fillMaxWidth()
-            .height(64.dp)
+            .height(53.dp)
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(Color(0xF51F252B), Color(0xF5171C21))))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), shape),
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xE62C333A), Color(0xE61C2228), Color(0xE6161B20)),
+                ),
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -470,17 +510,17 @@ private fun GlassBar(current: Int, onSelect: (Int) -> Unit, modifier: Modifier =
             val chosen = index == current
             Row(
                 Modifier
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(if (chosen) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                    .height(39.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(if (chosen) Color(0xFF40474E) else Color.Transparent)
                     .clickable { onSelect(index) }
-                    .padding(horizontal = if (chosen) 15.dp else 14.dp),
+                    .padding(horizontal = if (chosen) 14.dp else 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BarGlyph(kind = index, tint = if (chosen) Color(0xFFF7F8F9) else Color(0xFFAAB2B8), filled = chosen)
+                BarGlyph(kind = index, tint = if (chosen) Color(0xFFFBFCFC) else Color(0xFFD2D7DA), filled = chosen)
                 if (chosen) {
                     Spacer(Modifier.width(7.dp))
-                    Text(label, color = Color(0xFFF7F8F9), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(label, color = Color(0xFFFBFCFC), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
