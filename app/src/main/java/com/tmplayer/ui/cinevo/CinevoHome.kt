@@ -2,12 +2,14 @@ package com.tmplayer.ui.cinevo
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -38,10 +40,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,22 +70,29 @@ import java.util.concurrent.ConcurrentHashMap
  * list and each card's ambient colour is taken from its own poster.
  */
 
-private const val IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
+private const val IMAGE_ROOT = "https://image.tmdb.org/t/p/"
 private const val API_BASE = "https://api.themoviedb.org/3"
+
+/** The card's side margins, shared by the carousel and the line under it. */
+private val HERO_SIDE = 30.dp
 
 /** What the ground falls back to when a poster cannot be read. */
 private val FALLBACK_GROUND = Color(0xFF16242B)
 
-/** One title on the screen. [poster] is a full URL; [color] is sampled from the poster itself. */
+/** One title on the screen. [path] is TMDB's poster path; [color] is sampled from the poster. */
 internal data class CinevoItem(
     val id: Int,
     val title: String,
-    val poster: String,
+    val path: String,
     val year: String?,
     val kind: String,
     val score: String?,
     val color: Color = FALLBACK_GROUND,
 )
+
+/** The poster at the size the carousel draws, or at a card's size. */
+private fun posterUrl(path: String, wide: Boolean): String =
+    IMAGE_ROOT + (if (wide) "w780" else "w342") + path
 
 /** A tiny poster loader: no image library in this module, so a downscaled decode and two maps. */
 private object CinevoPosters {
@@ -175,7 +189,7 @@ private suspend fun fetchTrending(): List<CinevoItem> = withContext(Dispatchers.
             out += CinevoItem(
                 id = item.optInt("id"),
                 title = title,
-                poster = IMAGE_BASE + poster,
+                path = poster,
                 year = date.take(4).takeIf { it.length == 4 },
                 kind = if (item.optString("media_type") == "tv") "Série" else "Filme",
                 score = item.optDouble("vote_average", 0.0)
@@ -195,7 +209,7 @@ internal fun CinevoHome() {
         items = fetched
         loading = false
         // The carousel's ground belongs to each poster: the first few are sampled once, up front.
-        val sampled = fetched.take(6).associate { item -> item.id to CinevoPosters.color(item.poster) }
+        val sampled = fetched.take(6).associate { item -> item.id to CinevoPosters.color(posterUrl(item.path, true)) }
         if (sampled.isNotEmpty()) items = fetched.map { item -> sampled[item.id]?.let { item.copy(color = it) } ?: item }
     }
     val hero = items.take(5)
@@ -209,72 +223,66 @@ internal fun CinevoHome() {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(460.dp)
+                .height(640.dp)
                 .background(
                     Brush.verticalGradient(
                         0f to ambient,
-                        0.16f to ambient.copy(alpha = 0.82f),
-                        0.38f to ambient.copy(alpha = 0.46f),
-                        0.62f to ambient.copy(alpha = 0.18f),
+                        0.2f to ambient.copy(alpha = 0.85f),
+                        0.45f to ambient.copy(alpha = 0.5f),
+                        0.7f to ambient.copy(alpha = 0.2f),
                         1f to Color.Transparent,
                     ),
                 ),
         )
 
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 104.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 108.dp)) {
             Spacer(Modifier.statusBarsPadding().height(44.dp))
             if (loading) {
-                Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().height(360.dp), contentAlignment = Alignment.Center) {
                     Text("Carregando o catálogo…", color = Color(0xFFA9B1B8), fontSize = 13.sp)
                 }
             } else if (hero.isEmpty()) {
-                Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().height(360.dp), contentAlignment = Alignment.Center) {
                     Text("Nada do TMDB ainda. Confira a chave.", color = Color(0xFFA9B1B8), fontSize = 13.sp)
                 }
             } else {
-                HorizontalPager(
-                    state = pager,
-                    contentPadding = PaddingValues(horizontal = 42.dp),
-                    pageSpacing = 8.dp,
-                    modifier = Modifier.fillMaxWidth().height(306.dp),
-                ) { page ->
-                    val item = hero[page]
-                    PosterImage(
-                        item = item,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(14.dp)),
-                    )
+                // The card is the poster's own shape, so its art, title included, is never cut.
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val cardWidth = maxWidth - HERO_SIDE * 2
+                    HorizontalPager(
+                        state = pager,
+                        contentPadding = PaddingValues(horizontal = HERO_SIDE),
+                        pageSpacing = 10.dp,
+                        modifier = Modifier.fillMaxWidth().height(cardWidth * 1.5f),
+                    ) { page ->
+                        val item = hero[page]
+                        PosterImage(
+                            item = item,
+                            url = posterUrl(item.path, true),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(18.dp)),
+                        )
+                    }
                 }
-                Spacer(Modifier.height(11.dp))
-                Text(
-                    current?.title.orEmpty(),
-                    color = Color(0xFFF2F4F5),
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.6).sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
                 Text(
                     listOfNotNull(current?.kind, current?.year, current?.score?.let { "IMDb $it" }).joinToString(" · "),
                     color = Color(0xFFA9B1B8),
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(start = HERO_SIDE, end = HERO_SIDE, top = 14.dp),
                 )
                 Row(
-                    Modifier.fillMaxWidth().padding(vertical = 11.dp),
+                    Modifier.fillMaxWidth().padding(vertical = 14.dp),
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     repeat(hero.size) { dot ->
                         Box(
                             Modifier
-                                .padding(horizontal = 2.5.dp)
+                                .padding(horizontal = 3.dp)
                                 .height(5.dp)
-                                .width(if (dot == pager.currentPage) 14.dp else 5.dp)
+                                .width(if (dot == pager.currentPage) 16.dp else 5.dp)
                                 .clip(CircleShape)
-                                .background(if (dot == pager.currentPage) Color(0xFF2CA9E1) else Color(0xFF333A40)),
+                                .background(if (dot == pager.currentPage) Color(0xFFF2F4F5) else Color(0xFF3A4148)),
                         )
                     }
                 }
@@ -295,7 +303,7 @@ internal fun CinevoHome() {
                 ),
         )
         Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(top = 12.dp, start = 16.dp, end = 16.dp),
+            Modifier.fillMaxWidth().statusBarsPadding().padding(top = 12.dp, start = 20.dp, end = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("cinevo", color = Color(0xFFF2F4F5), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp)
@@ -328,7 +336,8 @@ private fun Shelf(title: String, items: List<CinevoItem>) {
             Column(Modifier.width(96.dp)) {
                 PosterImage(
                     item = item,
-                    modifier = Modifier.fillMaxWidth().height(142.dp).clip(RoundedCornerShape(9.dp)),
+                    url = posterUrl(item.path, false),
+                    modifier = Modifier.fillMaxWidth().height(144.dp).clip(RoundedCornerShape(9.dp)),
                 )
                 Spacer(Modifier.height(7.dp))
                 Text(
@@ -351,8 +360,8 @@ private fun Shelf(title: String, items: List<CinevoItem>) {
 
 /** The poster itself, with the light fall-off at its foot so a title over it stays readable. */
 @Composable
-private fun PosterImage(item: CinevoItem, modifier: Modifier) {
-    val image by produceState<ImageBitmap?>(null, item.poster) { value = CinevoPosters.image(item.poster) }
+private fun PosterImage(item: CinevoItem, url: String, modifier: Modifier) {
+    val image by produceState<ImageBitmap?>(null, url) { value = CinevoPosters.image(url) }
     Box(modifier.background(item.color)) {
         image?.let {
             Image(it, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -360,60 +369,118 @@ private fun PosterImage(item: CinevoItem, modifier: Modifier) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.55f))),
+                .background(Brush.verticalGradient(0.68f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.5f))),
         )
     }
 }
 
+/** The magnifier: a ring and its handle, drawn rather than assembled from boxes. */
 @Composable
 private fun SearchGlyph() {
-    Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(13.dp).border(1.6.dp, Color(0xFFF2F4F5), CircleShape))
-        Box(
-            Modifier
-                .padding(start = 13.dp, top = 13.dp)
-                .size(6.dp)
-                .background(Color(0xFFF2F4F5), CircleShape)
-                .width(1.6.dp)
-                .height(6.dp),
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 2.dp.toPx()
+        val tint = Color(0xFFF2F4F5)
+        drawCircle(
+            color = tint,
+            radius = size.minDimension * 0.32f,
+            center = Offset(size.width * 0.43f, size.height * 0.43f),
+            style = Stroke(width = stroke),
+        )
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.66f, size.height * 0.66f),
+            end = Offset(size.width * 0.92f, size.height * 0.92f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
         )
     }
 }
 
-/** The floating bar: frosted, with the name only on the chosen tab. */
+/** The bar's four glyphs, by position: house, compass, bookmark, person. */
+@Composable
+private fun BarGlyph(kind: Int, tint: Color, filled: Boolean) {
+    Canvas(Modifier.size(22.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (kind) {
+            0 -> {
+                val house = Path().apply {
+                    moveTo(w * 0.5f, h * 0.12f)
+                    lineTo(w * 0.9f, h * 0.44f)
+                    lineTo(w * 0.9f, h * 0.88f)
+                    lineTo(w * 0.1f, h * 0.88f)
+                    lineTo(w * 0.1f, h * 0.44f)
+                    close()
+                }
+                if (filled) drawPath(house, tint) else drawPath(house, tint, style = stroke)
+            }
+            1 -> {
+                drawCircle(tint, radius = w * 0.4f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                val needle = Path().apply {
+                    moveTo(w * 0.64f, h * 0.36f)
+                    lineTo(w * 0.44f, h * 0.52f)
+                    lineTo(w * 0.36f, h * 0.64f)
+                    lineTo(w * 0.56f, h * 0.48f)
+                    close()
+                }
+                drawPath(needle, tint)
+            }
+            2 -> {
+                val mark = Path().apply {
+                    moveTo(w * 0.28f, h * 0.14f)
+                    lineTo(w * 0.72f, h * 0.14f)
+                    lineTo(w * 0.72f, h * 0.86f)
+                    lineTo(w * 0.5f, h * 0.66f)
+                    lineTo(w * 0.28f, h * 0.86f)
+                    close()
+                }
+                if (filled) drawPath(mark, tint) else drawPath(mark, tint, style = stroke)
+            }
+            else -> {
+                drawCircle(tint, radius = w * 0.17f, center = Offset(w * 0.5f, h * 0.32f), style = stroke)
+                val shoulders = Path().apply {
+                    moveTo(w * 0.16f, h * 0.86f)
+                    cubicTo(w * 0.16f, h * 0.62f, w * 0.84f, h * 0.62f, w * 0.84f, h * 0.86f)
+                }
+                drawPath(shoulders, tint, style = stroke)
+            }
+        }
+    }
+}
+
+/** The floating bar: a frosted slab across the foot, the name only on the chosen tab. */
 @Composable
 private fun GlassBar(current: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val labels = listOf("Início", "Explorar", "Minha lista", "Perfil")
+    val shape = RoundedCornerShape(26.dp)
     Row(
         modifier
             .navigationBarsPadding()
-            .padding(bottom = 16.dp)
-            .height(58.dp)
-            .clip(CircleShape)
-            .background(Color(0xFF1A1F23).copy(alpha = 0.72f))
-            .border(1.dp, Color.White.copy(alpha = 0.13f), CircleShape)
-            .padding(horizontal = 8.dp),
+            .padding(bottom = 14.dp, start = 14.dp, end = 14.dp)
+            .fillMaxWidth()
+            .height(64.dp)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(Color(0xF51F252B), Color(0xF5171C21))))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), shape),
+        horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         labels.forEachIndexed { index, label ->
             val chosen = index == current
             Row(
                 Modifier
-                    .height(42.dp)
-                    .clip(CircleShape)
-                    .background(if (chosen) Color.White.copy(alpha = 0.13f) else Color.Transparent)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(if (chosen) Color.White.copy(alpha = 0.16f) else Color.Transparent)
                     .clickable { onSelect(index) }
-                    .padding(horizontal = if (chosen) 16.dp else 13.dp),
+                    .padding(horizontal = if (chosen) 15.dp else 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier
-                        .size(18.dp)
-                        .background(if (chosen) Color(0xFFF2F4F5) else Color(0xFFAEB6BC), RoundedCornerShape(4.dp)),
-                )
+                BarGlyph(kind = index, tint = if (chosen) Color(0xFFF7F8F9) else Color(0xFFAAB2B8), filled = chosen)
                 if (chosen) {
                     Spacer(Modifier.width(7.dp))
-                    Text(label, color = Color(0xFFF2F4F5), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(label, color = Color(0xFFF7F8F9), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
