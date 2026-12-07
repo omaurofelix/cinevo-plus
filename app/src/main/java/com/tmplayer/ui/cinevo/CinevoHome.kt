@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,6 +53,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /*
@@ -65,6 +66,9 @@ import java.util.concurrent.ConcurrentHashMap
 private const val IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
 private const val API_BASE = "https://api.themoviedb.org/3"
 
+/** What the ground falls back to when a poster cannot be read. */
+private val FALLBACK_GROUND = Color(0xFF16242B)
+
 /** One title on the screen. [poster] is a full URL; [color] is sampled from the poster itself. */
 internal data class CinevoItem(
     val id: Int,
@@ -73,58 +77,80 @@ internal data class CinevoItem(
     val year: String?,
     val kind: String,
     val score: String?,
-    val color: Color = Color(0xFF1B2A31),
+    val color: Color = FALLBACK_GROUND,
 )
 
-/** A tiny poster loader: no image library in this module, so a downscaled decode and a map. */
+/** A tiny poster loader: no image library in this module, so a downscaled decode and two maps. */
 private object CinevoPosters {
-    private val cache = ConcurrentHashMap<String, ImageBitmap?>()
+    private val images = ConcurrentHashMap<String, ImageBitmap?>()
+    private val colors = ConcurrentHashMap<String, Color>()
 
-    suspend fun load(url: String): ImageBitmap? = withContext(Dispatchers.IO) {
-        cache[url]?.let { return@withContext it }
-        val bitmap = runCatching {
-            val connection = URL(url).openConnection() as HttpURLConnection
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 15_000
-            connection.inputStream.use { stream ->
-                val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
-                android.graphics.BitmapFactory.decodeStream(stream, null, options)
-            }
-        }.getOrNull()
+    private fun decode(url: String, sampleSize: Int): android.graphics.Bitmap? = runCatching {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 15_000
+        connection.readTimeout = 15_000
+        connection.inputStream.use { stream ->
+            val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            android.graphics.BitmapFactory.decodeStream(stream, null, options)
+        }
+    }.getOrNull()
+
+    /** The poster at a size worth drawing. */
+    suspend fun image(url: String): ImageBitmap? = withContext(Dispatchers.IO) {
+        if (images.containsKey(url)) return@withContext images[url]
+        val bitmap = decode(url, 2)
         val image = bitmap?.asImageBitmap()
-        cache[url] = image
+        images[url] = image
         image
     }
 
-    /** The poster's average colour, from a coarse grid of its own pixels. */
-    fun averageColor(image: ImageBitmap): Color {
-        var r = 0L
-        var g = 0L
-        var b = 0L
-        var n = 0
-        val stepX = (image.width / 8).coerceAtLeast(1)
-        val stepY = (image.height / 8).coerceAtLeast(1)
+    /**
+     * The poster's own average colour, from a coarse grid of its pixels: a cheap way to a ground
+     * that belongs to the art, instead of a blur of it. Very dark posters are lifted a little,
+     * since their colour would otherwise vanish into the page.
+     */
+    suspend fun color(url: String): Color = withContext(Dispatchers.IO) {
+        colors[url] ?: run {
+            val bitmap = decode(url, 10)
+            val sampled = bitmap?.let { averageOf(it) } ?: FALLBACK_GROUND
+            bitmap?.recycle()
+            colors[url] = sampled
+            sampled
+        }
+    }
+
+    private fun averageOf(bitmap: android.graphics.Bitmap): Color {
+        var red = 0
+        var green = 0
+        var blue = 0
+        var count = 0
+        val stepX = (bitmap.width / 8).coerceAtLeast(1)
+        val stepY = (bitmap.height / 8).coerceAtLeast(1)
         var y = 0
-        while (y < image.height) {
+        while (y < bitmap.height) {
             var x = 0
-            while (x < image.width) {
-                val pixel = image.toPixel(x, y)
-                r += pixel.red * 255
-                g += pixel.green * 255
-                b += pixel.blue * 255
-                n++
+            while (x < bitmap.width) {
+                val pixel = bitmap.getPixel(x, y)
+                red += android.graphics.Color.red(pixel)
+                green += android.graphics.Color.green(pixel)
+                blue += android.graphics.Color.blue(pixel)
+                count++
                 x += stepX
             }
             y += stepY
         }
-        if (n == 0) return Color(0xFF1B2A31)
-        return Color((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
-    }
-
-    private fun ImageBitmap.toPixel(x: Int, y: Int): Color {
-        val pixels = IntArray(1)
-        readPixels(pixels, 0, 1, x, y, 1, 1)
-        return Color(pixels[0])
+        if (count == 0) return FALLBACK_GROUND
+        var r = red / count
+        var g = green / count
+        var b = blue / count
+        val top = maxOf(r, g, b)
+        if (top in 1..69) {
+            val lift = 70f / top
+            r = (r * lift).toInt().coerceAtMost(255)
+            g = (g * lift).toInt().coerceAtMost(255)
+            b = (b * lift).toInt().coerceAtMost(255)
+        }
+        return Color(android.graphics.Color.rgb(r, g, b))
     }
 }
 
@@ -132,48 +158,50 @@ private object CinevoPosters {
 private suspend fun fetchTrending(): List<CinevoItem> = withContext(Dispatchers.IO) {
     runCatching {
         val key = BuildConfig.TMDB_API_KEY
-        if (key.isBlank()) return@runCatching emptyList()
+        if (key.isBlank()) return@runCatching emptyList<CinevoItem>()
         val connection = URL("$API_BASE/trending/all/week?api_key=$key&language=pt-BR&page=1")
             .openConnection() as HttpURLConnection
         connection.connectTimeout = 15_000
         connection.readTimeout = 15_000
         val body = connection.inputStream.bufferedReader().use { it.readText() }
         val results = JSONObject(body).getJSONArray("results")
-        buildList {
-            for (index in 0 until results.length()) {
-                val item = results.getJSONObject(index)
-                val poster = item.optString("poster_path").takeIf { it.isNotEmpty() && it != "null" } ?: continue
-                val title = item.optString("title").ifEmpty { item.optString("name") }
-                if (title.isEmpty()) continue
-                val date = item.optString("release_date").ifEmpty { item.optString("first_air_date") }
-                add(
-                    CinevoItem(
-                        id = item.optInt("id"),
-                        title = title,
-                        poster = IMAGE_BASE + poster,
-                        year = date.take(4).takeIf { it.length == 4 },
-                        kind = if (item.optString("media_type") == "tv") "Série" else "Filme",
-                        score = item.optDouble("vote_average", 0.0)
-                            .takeIf { it > 0.0 }?.let { String.format(java.util.Locale.US, "%.1f", it) },
-                    ),
-                )
-            }
+        val out = ArrayList<CinevoItem>()
+        for (index in 0 until results.length()) {
+            val item = results.getJSONObject(index)
+            val poster = item.optString("poster_path").takeIf { it.isNotEmpty() && it != "null" } ?: continue
+            val title = item.optString("title").ifEmpty { item.optString("name") }
+            if (title.isEmpty()) continue
+            val date = item.optString("release_date").ifEmpty { item.optString("first_air_date") }
+            out += CinevoItem(
+                id = item.optInt("id"),
+                title = title,
+                poster = IMAGE_BASE + poster,
+                year = date.take(4).takeIf { it.length == 4 },
+                kind = if (item.optString("media_type") == "tv") "Série" else "Filme",
+                score = item.optDouble("vote_average", 0.0)
+                    .takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) },
+            )
         }
+        out
     }.getOrDefault(emptyList())
 }
 
 @Composable
 internal fun CinevoHome() {
-    var items by remember { mutableStateOfList() }
-    var loading by remember { androidx.compose.runtime.mutableStateOf(true) }
+    var items by remember { mutableStateOf(emptyList<CinevoItem>()) }
+    var loading by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
-        items = fetchTrending()
+        val fetched = fetchTrending()
+        items = fetched
         loading = false
+        // The carousel's ground belongs to each poster: the first few are sampled once, up front.
+        val sampled = fetched.take(6).associate { item -> item.id to CinevoPosters.color(item.poster) }
+        if (sampled.isNotEmpty()) items = fetched.map { item -> sampled[item.id]?.let { item.copy(color = it) } ?: item }
     }
     val hero = items.take(5)
     val pager = rememberPagerState(pageCount = { hero.size.coerceAtLeast(1) })
     val current = hero.getOrNull(pager.currentPage)
-    val ambient by animateColorAsState(current?.color ?: Color(0xFF16242B), tween(500), label = "ambient")
+    val ambient by animateColorAsState(current?.color ?: FALLBACK_GROUND, tween(500), label = "ambient")
     var tab by remember { mutableIntStateOf(0) }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0B0D0F))) {
@@ -324,7 +352,7 @@ private fun Shelf(title: String, items: List<CinevoItem>) {
 /** The poster itself, with the light fall-off at its foot so a title over it stays readable. */
 @Composable
 private fun PosterImage(item: CinevoItem, modifier: Modifier) {
-    val image by produceState<ImageBitmap?>(null, item.poster) { value = CinevoPosters.load(item.poster) }
+    val image by produceState<ImageBitmap?>(null, item.poster) { value = CinevoPosters.image(item.poster) }
     Box(modifier.background(item.color)) {
         image?.let {
             Image(it, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -391,5 +419,3 @@ private fun GlassBar(current: Int, onSelect: (Int) -> Unit, modifier: Modifier =
         }
     }
 }
-
-private fun mutableStateOfList() = androidx.compose.runtime.mutableStateOf<List<CinevoItem>>(emptyList())
