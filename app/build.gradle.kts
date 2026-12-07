@@ -197,7 +197,7 @@ android {
 
         // The update check and the APK install that follows it, off in the F-Droid build (see
         // fdroidBuild above): F-Droid is what updates that build.
-        buildConfigField("boolean", "UPDATE_CHECK", "${!fdroidBuild}")
+        buildConfigField("boolean", "UPDATE_CHECK", "false")
 
         // libVLC is in this build (see vlcBuild above); whether it loads on the device is
         // EngineAvailability's question.
